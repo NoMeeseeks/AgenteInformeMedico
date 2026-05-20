@@ -1,0 +1,11 @@
+[project]
+name = "surgery-preapproval-agent"
+version = "0.1.0"
+description = "Notion-based agent for instant surgery insurance preapproval"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "requests",
+    "python-dotenv",
+    "pydantic-settings"
+]
