@@ -1,5 +1,6 @@
 param(
     [switch]$CheckNotion,
+    [switch]$Form,
     [ValidateSet("DEBUG", "INFO", "WARNING", "ERROR")]
     [string]$LogLevel = "INFO"
 )
@@ -21,6 +22,9 @@ if (-not $uv) {
 $arguments = @("run", "python", "-m", "app.main", "--log-level", $LogLevel)
 if ($CheckNotion) {
     $arguments += "--check-notion"
+}
+if ($Form) {
+    $arguments += "--form"
 }
 
 & $uvPath @arguments

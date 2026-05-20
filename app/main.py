@@ -2,6 +2,7 @@ import argparse
 import logging
 
 from app.core.agent import run_agent, test_read_requests_database
+from app.form_server import run_form_server
 
 
 def main() -> None:
@@ -11,6 +12,13 @@ def main() -> None:
         action="store_true",
         help="Lee una solicitud de Notion para verificar la conexion y el esquema.",
     )
+    parser.add_argument(
+        "--form",
+        action="store_true",
+        help="Levanta un formulario web local para crear solicitudes.",
+    )
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
     parser.add_argument(
         "--log-level",
         default="INFO",
@@ -25,6 +33,10 @@ def main() -> None:
 
     if args.check_notion:
         test_read_requests_database()
+        return
+
+    if args.form:
+        run_form_server(args.host, args.port)
         return
 
     run_agent()

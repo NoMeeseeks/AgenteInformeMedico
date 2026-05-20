@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     PREAPPROVED_STATUS: str = "Aprobada"
     REJECTED_STATUS: str = "Denegada"
     MISSING_DOCS_STATUS: str = "Falta Info"
+    REVIEW_STATUS: str = "Revision Manual"
+    NOTION_REVIEW_STATUS: str = "Revisión Manual"
     ERROR_STATUS: str = "Falta Info"
 
 

@@ -94,3 +94,17 @@ class NotionAPI:
         data = {"properties": properties}
         logger.info("Updating Notion page %s", page_id)
         return self._request("PATCH", url, json=data)
+
+    def create_database_page(
+        self,
+        database_id: str,
+        properties: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Create a page inside a Notion database."""
+        url = f"{self.api_url}/pages"
+        data = {
+            "parent": {"database_id": database_id},
+            "properties": properties,
+        }
+        logger.info("Creating Notion page in database %s", database_id)
+        return self._request("POST", url, json=data)

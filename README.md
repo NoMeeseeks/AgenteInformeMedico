@@ -4,6 +4,7 @@ Procesa solicitudes pendientes desde Notion, cruza informe medico, poliza y cata
 
 - `Aprobada`
 - `Falta Info`
+- `Revisión Manual`
 - `Denegada`
 
 ## Configuracion
@@ -28,7 +29,12 @@ PENDING_STATUS=Pendiente
 PREAPPROVED_STATUS=Aprobada
 MISSING_DOCS_STATUS=Falta Info
 REJECTED_STATUS=Denegada
+REVIEW_STATUS=Revisión Manual
 ```
+
+El evaluador aplica las reglas de negocio en orden estricto: sanitizacion,
+vigencia, integridad diagnostica, duplicados, cobertura, suficiencia financiera,
+carencia con excepcion de emergencia, revision manual y preaprobacion.
 
 ## Running
 
@@ -50,6 +56,14 @@ En Windows tambien puedes usar:
 .\run.ps1 -CheckNotion
 .\run.ps1
 ```
+
+Abrir formulario local para crear y evaluar solicitudes:
+
+```powershell
+.\run.ps1 -Form
+```
+
+Luego entra a `http://127.0.0.1:8000`.
 
 ## Campos esperados
 
