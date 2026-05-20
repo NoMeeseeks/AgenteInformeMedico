@@ -1,6 +1,6 @@
 import html
 import logging
-from datetime import date
+from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs
@@ -42,7 +42,7 @@ class RequestFormHandler(BaseHTTPRequestHandler):
         try:
             request_page = create_request_from_form(form)
             process_individual_request(request_page, NotionAPI())
-            req_id = form.get("request_id") or f"REQ-FORM-{date.today().strftime('%Y%m%d')}"
+            req_id = get_title(request_page, "Id") or "solicitud"
             self.respond_html(render_message("success", "Solicitud creada y evaluada", req_id))
         except (KeyError, ValueError, NotionAPIError) as exc:
             self.respond_html(render_message("error", "No se pudo crear la solicitud", str(exc)), 400)
@@ -74,7 +74,7 @@ def create_request_from_form(form: dict[str, str]) -> dict[str, Any]:
     cost = float(required(form, "cost"))
     admission_date = form.get("admission_date") or date.today().isoformat()
     urgency = form.get("urgency", "Electiva")
-    request_id = form.get("request_id") or f"REQ-FORM-{date.today().strftime('%Y%m%d')}"
+    request_id = generate_request_id()
 
     properties: dict[str, Any] = {
         "Id": {"title": [{"text": {"content": request_id}}]},
@@ -89,6 +89,10 @@ def create_request_from_form(form: dict[str, str]) -> dict[str, Any]:
         properties["Urgencia"] = {"select": {"name": urgency}}
 
     return NotionAPI().create_database_page(settings.DB_REQUESTS_ID, properties)
+
+
+def generate_request_id() -> str:
+    return f"REQ-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
 
 
 def required(form: dict[str, str], key: str) -> str:
@@ -311,8 +315,17 @@ def render_form(patients: list[dict[str, str]]) -> str:
     }}
     .btn-submit:hover {{ opacity: 0.85; }}
     .btn-submit:active {{ transform: scale(0.98); }}
+    .btn-submit[disabled] {{ cursor: wait; opacity: 0.65; transform: none; }}
     .btn-submit svg {{ width: 15px; height: 15px; }}
     .submit-note {{ font-size: 12px; color: var(--muted); line-height: 1.6; }}
+    .evaluating-message {{
+      display: none;
+      margin-top: 14px;
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--blue);
+    }}
+    .evaluating-message.active {{ display: block; }}
 
     @media (max-width: 580px) {{
       .grid-2 {{ grid-template-columns: 1fr; }}
@@ -336,20 +349,14 @@ def render_form(patients: list[dict[str, str]]) -> str:
       <p class="subtitle">El agente analizará cobertura, carencias y requisitos en tiempo real, emitiendo una preaprobación automática.</p>
     </div>
 
-    <form method="post" action="/solicitudes" autocomplete="off">
+    <form id="request-form" method="post" action="/solicitudes" autocomplete="off">
 
       <div class="section-divider"><span>Identificación</span></div>
-      <div class="grid-2">
+      <div class="grid-1" style="border-radius: 10px;">
         <div class="field">
           <div class="field-label">Paciente <span class="req">*</span></div>
           <div class="input-wrap">
             <select name="patient_id" required>{patient_options}</select>
-          </div>
-        </div>
-        <div class="field">
-          <div class="field-label">ID de solicitud</div>
-          <div class="input-wrap">
-            <input class="mono-input" name="request_id" placeholder="REQ-007" spellcheck="false">
           </div>
         </div>
       </div>
@@ -393,7 +400,7 @@ def render_form(patients: list[dict[str, str]]) -> str:
       </div>
 
       <div class="submit-area">
-        <button type="submit" class="btn-submit">
+        <button id="submit-button" type="submit" class="btn-submit">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
           </svg>
@@ -401,9 +408,22 @@ def render_form(patients: list[dict[str, str]]) -> str:
         </button>
         <p class="submit-note">El agente procesará la solicitud y publicará<br>el resultado en Notion en segundos.</p>
       </div>
+      <p id="evaluating-message" class="evaluating-message">El agente esta evaluando la solicitud...</p>
 
     </form>
   </div>
+
+  <script>
+    const form = document.getElementById('request-form');
+    const button = document.getElementById('submit-button');
+    const message = document.getElementById('evaluating-message');
+
+    form.addEventListener('submit', () => {{
+      button.disabled = true;
+      button.innerHTML = 'Evaluando...';
+      message.classList.add('active');
+    }});
+  </script>
 
 </body>
 </html>"""
