@@ -1,5 +1,6 @@
 import argparse
 import logging
+import os
 
 from app.core.agent import run_agent, test_read_requests_database
 from app.form_server import run_form_server
@@ -17,8 +18,8 @@ def main() -> None:
         action="store_true",
         help="Levanta un formulario web local para crear solicitudes.",
     )
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--host", default=os.getenv("HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
     parser.add_argument(
         "--log-level",
         default="INFO",

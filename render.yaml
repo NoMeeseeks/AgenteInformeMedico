@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: surgery-preapproval-agent
+    runtime: python
+    plan: free
+    buildCommand: uv sync
+    startCommand: uv run python -m app.main --form --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.15
+      - key: API_URL
+        value: https://api.notion.com/v1
+      - key: NOTION_VERSION
+        value: 2022-06-28
+      - key: OPENAI_MODEL
+        value: gpt-5
+      - key: API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: DB_PATIENT_ID
+        sync: false
+      - key: DB_REQUESTS_ID
+        sync: false
+      - key: DB_POLICY_ID
+        sync: false

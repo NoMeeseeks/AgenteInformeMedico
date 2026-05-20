@@ -65,6 +65,32 @@ Abrir formulario local para crear y evaluar solicitudes:
 
 Luego entra a `http://127.0.0.1:8000`.
 
+## Deploy en Render
+
+1. Sube este proyecto a GitHub.
+2. En Render crea un `New > Web Service` conectado al repositorio.
+3. Usa estos comandos si no usas `render.yaml`:
+
+```bash
+Build Command: uv sync
+Start Command: uv run python -m app.main --form --host 0.0.0.0 --port $PORT
+```
+
+4. Agrega estas variables de entorno en Render:
+
+```bash
+API_KEY=secret_de_notion
+OPENAI_API_KEY=sk-...
+DB_PATIENT_ID=...
+DB_REQUESTS_ID=...
+DB_POLICY_ID=...
+API_URL=https://api.notion.com/v1
+NOTION_VERSION=2022-06-28
+OPENAI_MODEL=gpt-5
+```
+
+El archivo `render.yaml` ya trae la configuracion base para Blueprint, pero las claves secretas deben cargarse en Render, no en GitHub.
+
 ## Campos esperados
 
 - Solicitudes: `Estado`, `Paciente`, `Informe`, `Fecha_Ingreso`, `costo`, `Urgencia`, `Justificacion`.
