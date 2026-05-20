@@ -5,6 +5,7 @@ description = "Notion-based agent for instant surgery insurance preapproval"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "openai",
     "requests",
     "python-dotenv",
     "pydantic-settings"

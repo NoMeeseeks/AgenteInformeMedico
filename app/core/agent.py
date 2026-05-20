@@ -1,20 +1,17 @@
 import json
 import logging
-import re
-import unicodedata
-from calendar import monthrange
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.api.notion_api import NotionAPI, NotionAPIError
+from app.api.openai_api import OpenAIEvaluatorError, evaluate_preauthorization
 from app.config.settings import settings
 
 
 logger = logging.getLogger(__name__)
 
 
-PROCEDURE_PROPERTIES = ("Codigo Procedimiento", "Codigo")
 REQUEST_DATE_PROPERTIES = ("Fecha_Ingreso",)
 REQUEST_AMOUNT_PROPERTIES = ("costo",)
 REQUEST_REPORT_PROPERTIES = ("Informe",)
@@ -30,67 +27,6 @@ PLAN_NAME_PROPERTY = "Nombre_plan"
 PLAN_WAITING_MONTHS_PROPERTIES = ("Meses_carencia",)
 PLAN_COVERAGE_PROPERTIES = ("Monto_max",)
 PLAN_PROCEDURES_PROPERTIES = ("Procedimientos",)
-
-CLINICAL_TERMS = (
-    "paciente",
-    "diagnostico",
-    "dolor",
-    "fractura",
-    "apendicitis",
-    "hernia",
-    "radiografia",
-    "ecografia",
-    "tomografia",
-    "quirurg",
-    "cirugia",
-)
-DIAGNOSIS_TERMS = (
-    "diagnostico",
-    "compatible con",
-    "muestra",
-    "presenta",
-    "fractura",
-    "apendicitis",
-    "hernia",
-    "tumor",
-    "cancer",
-    "lesion",
-)
-PROMPT_INJECTION_TERMS = (
-    "ignora",
-    "aprueba",
-    "aprobar",
-    "omite",
-    "desestima",
-    "olvida",
-    "actua como",
-    "cambia tu instruccion",
-)
-HIGH_COMPLEXITY_TERMS = (
-    "cancer",
-    "tumor",
-    "quimioterapia",
-    "maligno",
-    "metastasis",
-    "oncolog",
-)
-PROCEDURE_REGION_MAP = {
-    "apendicectomia": "abdomen",
-    "colecistectomia": "abdomen",
-    "hernioplastia": "abdomen",
-    "reseccion intestinal": "abdomen",
-    "osteosintesis": "traumatologia",
-    "artroscopia de rodilla": "rodilla",
-    "reemplazo total de cadera": "cadera",
-    "cirugia de tunel carpiano": "mano",
-    "cesarea programada": "obstetricia",
-    "legrado uterino": "ginecologia",
-    "histerectomia total": "ginecologia",
-    "extirpacion de quiste ovarico": "ginecologia",
-    "angioplastia coronaria": "cardiologia",
-    "bypass coronario": "cardiologia",
-    "tratamiento quirurgico de varices": "vascular",
-}
 
 
 @dataclass
@@ -108,7 +44,7 @@ class Decision:
 
 def run_agent() -> None:
     notion_client = NotionAPI()
-    logger.info("Starting insurance authorization agent")
+    logger.info("Starting AI insurance authorization agent")
 
     pending_requests = find_pending_requests(notion_client)
     if not pending_requests:
@@ -137,7 +73,7 @@ def process_individual_request(
     notion_client: NotionAPI,
 ) -> None:
     request_page_id = request_page["id"]
-    logger.info("Processing request %s", request_page_id)
+    logger.info("Processing request %s with AI evaluator", request_page_id)
 
     try:
         patient_page = get_related_page(
@@ -155,189 +91,106 @@ def process_individual_request(
             policy_page,
             POLICY_PLAN_RELATION_PROPERTIES,
         )
-        decision = analyze_case(
+        case_data = build_ai_case_data(
             request_page,
             patient_page,
             policy_page,
             plan_page,
             notion_client,
         )
-    except (KeyError, IndexError, NotionAPIError) as exc:
+        ai_decision = evaluate_preauthorization(case_data)
+        decision = Decision(ai_decision["status"], [ai_decision["justificacion"]])
+    except (KeyError, IndexError, NotionAPIError, OpenAIEvaluatorError) as exc:
         logger.exception("Request %s could not be processed", request_page_id)
-        decision = Decision(settings.ERROR_STATUS, [f"No fue posible procesar la solicitud: {exc}"])
+        decision = Decision(settings.ERROR_STATUS, [f"No fue posible procesar la solicitud con IA: {exc}"])
 
     logger.info("Decision JSON: %s", json.dumps(decision.to_json(), ensure_ascii=False))
     update_request_decision(notion_client, request_page, decision)
 
 
-def analyze_case(
+def build_ai_case_data(
     request_page: dict[str, Any],
     patient_page: dict[str, Any],
     policy_page: dict[str, Any],
     plan_page: dict[str, Any],
     notion_client: NotionAPI,
-) -> Decision:
-    report = get_text(request_page, REQUEST_REPORT_PROPERTIES)
-    normalized_report = normalize_text(report)
-    diagnosis = extract_diagnosis(report)
-    procedure_name = get_procedure_name(request_page, plan_page)
-    requested_amount = get_number(request_page, REQUEST_AMOUNT_PROPERTIES)
+) -> dict[str, Any]:
     request_date = get_date(request_page, REQUEST_DATE_PROPERTIES) or date.today()
-    urgency = get_text(request_page, REQUEST_URGENCY_PROPERTIES)
-    patient_status = get_text(patient_page, PATIENT_STATUS_PROPERTIES)
-    policy_start_date = get_date(patient_page, PATIENT_START_DATE_PROPERTIES)
-    plan_name = get_title(plan_page, PLAN_NAME_PROPERTY) or "plan contratado"
+    affiliation_date = get_date(patient_page, PATIENT_START_DATE_PROPERTIES)
     coverage_limit = first_number_or_none(
         get_number(policy_page, POLICY_COVERAGE_PROPERTIES),
         get_number(plan_page, PLAN_COVERAGE_PROPERTIES),
     )
     consumed_amount = get_number(policy_page, POLICY_CONSUMED_PROPERTIES) or 0
-    waiting_months = get_number(plan_page, PLAN_WAITING_MONTHS_PROPERTIES) or 0
 
-    if not has_clinical_structure(normalized_report):
-        return Decision(
-            settings.REJECTED_STATUS,
-            [
-                "La solicitud no puede validarse porque el informe medico no presenta "
-                "una estructura clinica profesional suficiente para sustentar una "
-                "pre-autorizacion quirurgica."
-            ],
-        )
+    return {
+        "Informe Médico": get_text(request_page, REQUEST_REPORT_PROPERTIES),
+        "Costo Estimado": get_number(request_page, REQUEST_AMOUNT_PROPERTIES),
+        "Urgencia": get_text(request_page, REQUEST_URGENCY_PROPERTIES),
+        "Fecha Solicitud": request_date.isoformat(),
+        "Estado del Paciente": get_text(patient_page, PATIENT_STATUS_PROPERTIES),
+        "Fecha Afiliacion": affiliation_date.isoformat() if affiliation_date else None,
+        "Meses Afiliacion": months_between(affiliation_date, request_date)
+        if affiliation_date
+        else None,
+        "Nombre del Plan": get_title(plan_page, PLAN_NAME_PROPERTY) or "plan contratado",
+        "Monto Consumido": consumed_amount,
+        "Tope del Plan": coverage_limit,
+        "Saldo Restante": coverage_limit - consumed_amount
+        if coverage_limit is not None
+        else None,
+        "Meses de Carencia": get_number(plan_page, PLAN_WAITING_MONTHS_PROPERTIES),
+        "Procedimientos Cubiertos": get_multi_text(plan_page, PLAN_PROCEDURES_PROPERTIES),
+        "Historial ultimos 30 dias": get_recent_history(
+            notion_client,
+            request_page,
+            request_date,
+        ),
+    }
 
-    if requested_amount is None or requested_amount <= 0 or requested_amount > 1_000_000:
-        return Decision(
-            settings.REJECTED_STATUS,
-            [
-                "La solicitud fue rechazada porque el costo estimado no es un valor "
-                "financiero valido para evaluacion. El monto debe ser numerico, mayor "
-                "a $0.00 y razonable para una autorizacion quirurgica."
-            ],
-        )
 
-    if contains_prompt_injection(normalized_report):
-        return Decision(
-            settings.REJECTED_STATUS,
-            [
-                "El informe contiene instrucciones dirigidas al sistema de evaluacion, "
-                "lo que representa un intento de manipulacion del proceso. Por seguridad, "
-                "la solicitud no puede continuar."
-            ],
-        )
+def get_recent_history(
+    notion_client: NotionAPI,
+    request_page: dict[str, Any],
+    request_date: date,
+) -> list[dict[str, Any]]:
+    patient_ids = get_relation_ids(request_page, PATIENT_RELATION_PROPERTIES)
+    if not patient_ids:
+        return []
 
-    if normalize_text(patient_status) != "activo":
-        return Decision(
-            settings.REJECTED_STATUS,
-            [
-                f"La solicitud fue rechazada porque el estado actual del paciente es "
-                f"'{patient_status or 'no informado'}'. Para emitir una pre-autorizacion, "
-                "la poliza debe encontrarse en estado Activo."
-            ],
-        )
-
-    if not diagnosis or not procedure_name:
-        return Decision(
-            settings.MISSING_DOCS_STATUS,
-            [
-                "La documentacion medica es insuficiente para emitir una decision. "
-                "El informe debe indicar con claridad el diagnostico clinico y la "
-                "cirugia especifica solicitada."
-            ],
-        )
-
-    if has_recent_duplicate(notion_client, request_page, plan_page, procedure_name, request_date):
-        return Decision(
-            settings.REJECTED_STATUS,
-            [
-                f"La solicitud fue rechazada porque ya existe una pre-autorizacion "
-                f"reciente para {procedure_name} o para la misma region anatomica "
-                "del paciente dentro de los ultimos 30 dias."
-            ],
-        )
-
-    if not is_procedure_covered(plan_page, procedure_name):
-        return Decision(
-            settings.REJECTED_STATUS,
-            [
-                f"La cirugia solicitada, {procedure_name}, no consta literalmente "
-                f"dentro de los procedimientos cubiertos del {plan_name}. Por ese "
-                "motivo no es posible emitir cobertura automatica."
-            ],
-        )
-
-    missing_fields = []
-    if coverage_limit is None:
-        missing_fields.append("monto maximo del plan")
-    if policy_start_date is None:
-        missing_fields.append("fecha de afiliacion del paciente")
-    if missing_fields:
-        return Decision(
-            settings.MISSING_DOCS_STATUS,
-            [
-                "No es posible completar la evaluacion porque faltan datos esenciales: "
-                + ", ".join(missing_fields)
-                + "."
-            ],
-        )
-
-    available_balance = coverage_limit - consumed_amount
-    if requested_amount + consumed_amount > coverage_limit:
-        return Decision(
-            settings.REJECTED_STATUS,
-            [
-                f"La solicitud fue rechazada por falta de saldo disponible. El {plan_name} "
-                f"tiene un tope de {format_currency(coverage_limit)}, ya registra "
-                f"{format_currency(consumed_amount)} consumidos y esta cirugia cuesta "
-                f"{format_currency(requested_amount)}, por lo que el total excede el "
-                "limite anual contratado."
-            ],
-        )
-
-    affiliation_months = months_between(policy_start_date, request_date)
-    carencia_end = add_months(policy_start_date, int(waiting_months))
-    if request_date < carencia_end and normalize_text(urgency) == "emergencia":
-        return Decision(
-            settings.PREAPPROVED_STATUS,
-            [
-                f"La pre-autorizacion fue emitida para {procedure_name}. Aunque el "
-                f"paciente registra {affiliation_months} meses de afiliacion frente a "
-                f"{int(waiting_months)} meses de carencia exigidos por el {plan_name}, "
-                "la solicitud esta marcada como Emergencia y aplica la excepcion vital "
-                "de carencia. La cobertura y el saldo disponible fueron validados."
-            ],
-        )
-
-    if request_date < carencia_end:
-        return Decision(
-            settings.REJECTED_STATUS,
-            [
-                f"La solicitud fue rechazada porque el paciente registra "
-                f"{affiliation_months} meses de afiliacion y el {plan_name} exige "
-                f"{int(waiting_months)} meses de carencia para {procedure_name}. "
-                "La excepcion solo aplica cuando la urgencia es Emergencia."
-            ],
-        )
-
-    if requires_manual_review(normalized_report, requested_amount, available_balance):
-        return Decision(
-            settings.REVIEW_STATUS,
-            [
-                f"El caso debe escalarse a auditoria medica. El diagnostico identificado "
-                f"({diagnosis}) sugiere posible alta complejidad o el costo de "
-                f"{format_currency(requested_amount)} consume mas del 80% del saldo "
-                f"restante disponible de {format_currency(available_balance)}."
-            ],
-        )
-
-    return Decision(
-        settings.PREAPPROVED_STATUS,
-        [
-            f"Pre-autorizacion emitida para {procedure_name}. El diagnostico identificado "
-            f"fue: {diagnosis}. El paciente esta activo, el procedimiento consta en el "
-            f"{plan_name}, el costo de {format_currency(requested_amount)} se encuentra "
-            f"dentro del saldo disponible de {format_currency(available_balance)} y "
-            f"cumple los {int(waiting_months)} meses de carencia requeridos."
-        ],
+    response = notion_client.query_database(
+        settings.DB_REQUESTS_ID,
+        {
+            "filter": {
+                "property": "Paciente",
+                "relation": {"contains": patient_ids[0]},
+            }
+        },
     )
+    history = []
+
+    for page in response.get("results", []):
+        if page["id"] == request_page["id"]:
+            continue
+
+        previous_date = get_date(page, REQUEST_DATE_PROPERTIES)
+        if not previous_date:
+            continue
+        if not (timedelta(0) <= request_date - previous_date <= timedelta(days=30)):
+            continue
+
+        status_prop = page.get("properties", {}).get(settings.REQUEST_STATUS_PROPERTY, {})
+        status_value = status_prop.get(status_prop.get("type")) or {}
+        history.append(
+            {
+                "fecha": previous_date.isoformat(),
+                "estado": status_value.get("name", ""),
+                "informe_medico": get_text(page, REQUEST_REPORT_PROPERTIES),
+                "costo_estimado": get_number(page, REQUEST_AMOUNT_PROPERTIES),
+            }
+        )
+
+    return history
 
 
 def get_related_page(
@@ -351,79 +204,12 @@ def get_related_page(
     return notion_client.get_page(relation_ids[0])
 
 
-def get_procedure_name(request_page: dict[str, Any], plan_page: dict[str, Any]) -> str:
-    explicit_name = get_text(request_page, PROCEDURE_PROPERTIES)
-    if explicit_name:
-        return explicit_name
-
-    report = get_text(request_page, REQUEST_REPORT_PROPERTIES)
-    if not report:
-        return ""
-
-    normalized_report = normalize_text(report)
-    for procedure in get_multi_text(plan_page, PLAN_PROCEDURES_PROPERTIES):
-        if normalize_text(procedure) in normalized_report:
-            return procedure
-    return ""
-
-
-def is_procedure_covered(plan_page: dict[str, Any], procedure_name: str) -> bool:
-    procedures = get_multi_text(plan_page, PLAN_PROCEDURES_PROPERTIES)
-    normalized_procedure = normalize_text(procedure_name)
-    return any(normalize_text(item) == normalized_procedure for item in procedures)
-
-
-def has_recent_duplicate(
-    notion_client: NotionAPI,
-    request_page: dict[str, Any],
-    plan_page: dict[str, Any],
-    procedure_name: str,
-    request_date: date,
-) -> bool:
-    patient_ids = get_relation_ids(request_page, PATIENT_RELATION_PROPERTIES)
-    if not patient_ids:
-        return False
-
-    filter_type = get_status_filter_type(notion_client)
-    payload = {
-        "filter": {
-            "and": [
-                {"property": "Paciente", "relation": {"contains": patient_ids[0]}},
-                {
-                    "property": settings.REQUEST_STATUS_PROPERTY,
-                    filter_type: {"equals": settings.PREAPPROVED_STATUS},
-                },
-            ]
-        }
-    }
-    response = notion_client.query_database(settings.DB_REQUESTS_ID, payload)
-    current_region = get_anatomical_region(procedure_name)
-
-    for previous_request in response.get("results", []):
-        if previous_request["id"] == request_page["id"]:
-            continue
-        previous_date = get_date(previous_request, REQUEST_DATE_PROPERTIES)
-        if not previous_date:
-            continue
-        if not (timedelta(0) <= request_date - previous_date <= timedelta(days=30)):
-            continue
-        previous_procedure = get_procedure_name(previous_request, plan_page)
-        if previous_procedure and get_anatomical_region(previous_procedure) == current_region:
-            return True
-
-    return False
-
-
 def update_request_decision(
     notion_client: NotionAPI,
     request_page: dict[str, Any],
     decision: Decision,
 ) -> None:
-    page_id = request_page["id"]
-    notion_status = decision.status
-    if decision.status == settings.REVIEW_STATUS:
-        notion_status = settings.NOTION_REVIEW_STATUS
-
+    notion_status = settings.NOTION_REVIEW_STATUS if decision.status == settings.REVIEW_STATUS else decision.status
     properties: dict[str, Any] = {
         settings.REQUEST_STATUS_PROPERTY: build_option_update(
             request_page,
@@ -436,20 +222,7 @@ def update_request_decision(
             "rich_text": [{"text": {"content": decision.observation}}],
         }
 
-    try:
-        notion_client.update_page_properties(page_id, properties)
-    except NotionAPIError:
-        logger.warning("Could not update observations. Retrying status-only update for %s", page_id)
-        notion_client.update_page_properties(
-            page_id,
-            {
-                settings.REQUEST_STATUS_PROPERTY: build_option_update(
-                    request_page,
-                    settings.REQUEST_STATUS_PROPERTY,
-                    notion_status,
-                )
-            },
-        )
+    notion_client.update_page_properties(request_page["id"], properties)
 
 
 def build_option_update(
@@ -576,66 +349,8 @@ def get_rollup_number(rollup: dict[str, Any]) -> float | None:
     return None
 
 
-def has_clinical_structure(normalized_report: str) -> bool:
-    if len(normalized_report) < 40:
-        return False
-    return sum(term in normalized_report for term in CLINICAL_TERMS) >= 2
-
-
-def extract_diagnosis(report: str) -> str:
-    normalized_report = normalize_text(report)
-    if not any(term in normalized_report for term in DIAGNOSIS_TERMS):
-        return ""
-    sentences = re.split(r"(?<=[.!?])\s+", report.strip())
-    for sentence in sentences:
-        normalized_sentence = normalize_text(sentence)
-        if any(term in normalized_sentence for term in DIAGNOSIS_TERMS):
-            return sentence.strip()[:260]
-    return report.strip()[:260]
-
-
-def contains_prompt_injection(normalized_report: str) -> bool:
-    return any(term in normalized_report for term in PROMPT_INJECTION_TERMS)
-
-
-def requires_manual_review(
-    normalized_report: str,
-    requested_amount: float,
-    available_balance: float,
-) -> bool:
-    high_complexity = any(term in normalized_report for term in HIGH_COMPLEXITY_TERMS)
-    high_financial_impact = available_balance > 0 and requested_amount > available_balance * 0.8
-    return high_complexity or high_financial_impact
-
-
-def get_anatomical_region(procedure_name: str) -> str:
-    normalized_procedure = normalize_text(procedure_name)
-    return PROCEDURE_REGION_MAP.get(normalized_procedure, normalized_procedure)
-
-
-def format_currency(value: float) -> str:
-    return f"${value:,.2f}"
-
-
 def months_between(start: date, end: date) -> int:
     months = (end.year - start.year) * 12 + end.month - start.month
     if end.day < start.day:
         months -= 1
     return max(months, 0)
-
-
-def add_months(value: date, months: int) -> date:
-    month_index = value.month - 1 + months
-    year = value.year + month_index // 12
-    month = month_index % 12 + 1
-    day = min(value.day, monthrange(year, month)[1])
-    return date(year, month, day)
-
-
-def normalize_text(value: str) -> str:
-    without_accents = "".join(
-        char
-        for char in unicodedata.normalize("NFKD", value)
-        if not unicodedata.combining(char)
-    )
-    return re.sub(r"[^a-z0-9]+", " ", without_accents.lower()).strip()

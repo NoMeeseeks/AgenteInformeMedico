@@ -8,6 +8,10 @@ class Settings(BaseSettings):
     API_KEY: str
     NOTION_VERSION: str = "2022-06-28"
 
+    OPENAI_API_KEY: str | None = None
+    CHATGPT_API_KEY: str | None = None
+    OPENAI_MODEL: str = "gpt-5"
+
     DB_PATIENT_ID: str
     DB_REQUESTS_ID: str
     DB_POLICY_ID: str

@@ -131,7 +131,6 @@ def render_form(patients: list[dict[str, str]]) -> str:
       --muted:    #7b93b0;
       --label:    #a8c0d6;
       --success:  #22c55e;
-      --warn:     #f59e0b;
       --danger:   #ef4444;
       --mono:     'DM Mono', monospace;
       --sans:     'DM Sans', sans-serif;
@@ -295,9 +294,6 @@ def render_form(patients: list[dict[str, str]]) -> str:
     .urgency-group input[value="Emergencia"]:checked + .urgency-label {{
       border-color: var(--danger); color: var(--danger); background: rgba(239,68,68,0.1);
     }}
-    .urgency-group input[value="Urgencia"]:checked + .urgency-label {{
-      border-color: var(--warn); color: var(--warn); background: rgba(245,158,11,0.1);
-    }}
     .urgency-group input[value="Electiva"]:checked + .urgency-label {{
       border-color: var(--blue); color: var(--blue); background: var(--blue-dim);
     }}
@@ -380,8 +376,6 @@ def render_form(patients: list[dict[str, str]]) -> str:
           <div class="urgency-group">
             <input type="radio" name="urgency" id="urg-em" value="Emergencia">
             <label class="urgency-label" for="urg-em">Emergencia</label>
-            <input type="radio" name="urgency" id="urg-ur" value="Urgencia">
-            <label class="urgency-label" for="urg-ur">Urgencia</label>
             <input type="radio" name="urgency" id="urg-el" value="Electiva" checked>
             <label class="urgency-label" for="urg-el">Electiva</label>
           </div>
