@@ -1,12 +1,11 @@
 # Agente de preaprobacion de cirugias
 
 Procesa solicitudes desde un formulario local o desde Notion, reune informe medico, paciente, poliza, plan e historial, y envia el caso a OpenAI para que la IA emita una decision en JSON estricto.
-
 Estados posibles:
 
 - `Aprobada`
 - `Falta Info`
-- `Revision Manual` en JSON, guardado como `Revisión Manual` en Notion
+- `Revision Manual`
 - `Denegada`
 
 ## Configuracion
@@ -19,11 +18,6 @@ DB_PATIENT_ID=...
 DB_REQUESTS_ID=...
 DB_POLICY_ID=...
 OPENAI_API_KEY=sk-...
-```
-
-Variables opcionales:
-
-```bash
 API_URL=https://api.notion.com/v1
 NOTION_VERSION=2022-06-28
 OPENAI_MODEL=gpt-5
